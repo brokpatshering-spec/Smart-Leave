@@ -20,17 +20,9 @@ services:
         sync: false
       - key: PASS_SECRET
         sync: false
-      - key: SMTP_HOST
+      - key: MAIL_SCRIPT_URL
         sync: false
-      - key: SMTP_PORT
-        value: "2525"
-      - key: SMTP_USER
+      - key: MAIL_SCRIPT_SECRET
         sync: false
-      - key: SMTP_PASS
-        sync: false
-      - key: SMTP_FROM
-        sync: false
-      - key: SMTP_FROM_NAME
-        value: Smart Leave
       - key: VITE_API_MODE
         value: live

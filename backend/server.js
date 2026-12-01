@@ -1,7 +1,9 @@
 import 'dotenv/config';
-import {fileURLToPath} from 'node:url';
+import {fileURLToPath} from 'node:url';import net from 'node:net';
 import express from 'express';import pg from 'pg';import crypto from 'node:crypto';import QRCode from 'qrcode';import {sendCode, emailConfigured, sendEmail} from './email.js';
 if(!process.env.DATABASE_URL || !process.env.PASS_SECRET || process.env.PASS_SECRET.length<32) throw Error('Configure DATABASE_URL and a random PASS_SECRET of at least 32 characters');
+// Node allows only 250 ms per database address by default, too short on slow networks.
+net.setDefaultAutoSelectFamilyAttemptTimeout(5000);
 const app=express(), db=new pg.Pool({connectionString:process.env.DATABASE_URL});db.on('error',e=>console.warn('Database connection error',e.message));
 app.disable('x-powered-by'); app.set('trust proxy',1);
 app.use((req,res,next)=>{res.set({'X-Content-Type-Options':'nosniff','Referrer-Policy':'no-referrer','X-Frame-Options':'DENY'});if(req.path.startsWith('/api')||req.path.startsWith('/verify'))res.set('Cache-Control','no-store'); if(!['GET','HEAD','OPTIONS'].includes(req.method)&&req.headers['sec-fetch-site']==='cross-site')return res.status(403).json({error:'Cross-site request blocked'});next()});
@@ -10,7 +12,9 @@ const limits=new Map();app.use(['/api/login','/api/register','/api/forgot','/api
 const hash=s=>crypto.createHash('sha256').update(s).digest('hex');
 const password=s=>{const salt=crypto.randomBytes(16).toString('hex');return salt+':'+crypto.scryptSync(s,salt,64).toString('hex')};
 const matches=(s,h)=>{const [salt,key]=h.split(':');return crypto.timingSafeEqual(Buffer.from(key,'hex'),crypto.scryptSync(s,salt,64))};
-await db.query('SELECT 1 FROM sl_state WHERE id=1');
+// Retry at startup so a brief network or DNS failure does not stop the server.
+for(let attempt=1;;attempt++)try{await db.query('SELECT 1 FROM sl_state WHERE id=1');break}catch(e){if(attempt>=6||!['ETIMEDOUT','ECONNRESET','ECONNREFUSED','ENOTFOUND','EAI_AGAIN','ENETUNREACH'].includes(e.code))throw e;console.warn(`Database not reachable (${e.code}). Retrying ${attempt}/5…`);await new Promise(r=>setTimeout(r,attempt*2000))}
+await db.query('CREATE TABLE IF NOT EXISTS sl_avatars(uid text primary key references sl_users(id) on delete cascade,image text not null,updated timestamptz not null default now())');
 if(process.env.SSO_EMAIL && process.env.SSO_PASSWORD)await db.query('INSERT INTO sl_users(id,email,name,role,password) VALUES($1,$2,$3,$4,$5) ON CONFLICT DO NOTHING',['SSO-01',process.env.SSO_EMAIL.toLowerCase(),'SSO Officer','sso',password(process.env.SSO_PASSWORD)]);
 const parseDate=v=>new Date(typeof v==='string'&&/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(?::\d{2})?$/.test(v)?v+'+06:00':v);
 const fail=(msg,status=400)=>Object.assign(Error(msg),{status});
@@ -18,7 +22,7 @@ const wrap=fn=>(req,res,next)=>Promise.resolve(fn(req,res)).catch(next);
 const token=req=>req.headers.cookie?.match(/(?:^|; )sl_session=([a-f0-9]+)/)?.[1]||'';
 app.use('/api',async(req,res,next)=>{try{req.user=(await db.query('SELECT u.id,u.email,u.name,u.phone,u.role FROM sl_users u JOIN sl_sessions s ON s.uid=u.id WHERE s.token=$1 AND s.expires>now()',[hash(token(req))])).rows[0];next()}catch(e){next(e)}});
 const requireUser=req=>{if(!req.user)throw fail('Please sign in.',401);return req.user};
-const state=async(u,client=db)=>{const body=(await client.query('SELECT body FROM sl_state WHERE id=1')).rows[0].body;const people=u?(await client.query('SELECT id,email,name,phone,role FROM sl_users WHERE $1 OR id=$2',[u.role==='sso',u.id])).rows:[];return {...body,people,requests:u?body.requests.filter(r=>u.role==='sso'||r.person===u.id):[],audit:u?.role==='sso'?body.audit:[],read:u?.role==='sso'?body.read:[]}};
+const state=async(u,client=db)=>{const body=(await client.query('SELECT body FROM sl_state WHERE id=1')).rows[0].body;const people=u?(await client.query('SELECT id,email,name,phone,role FROM sl_users WHERE $1 OR id=$2',[u.role==='sso',u.id])).rows:[];if(u){const photos=new Map((await client.query('SELECT uid,updated FROM sl_avatars WHERE $1 OR uid=$2',[u.role==='sso',u.id])).rows.map(a=>[a.uid,new Date(a.updated).getTime()]));for(const p of people)p.photo=photos.get(p.id)||null}return {...body,people,requests:u?body.requests.filter(r=>u.role==='sso'||r.person===u.id):[],audit:u?.role==='sso'?body.audit:[],read:u?.role==='sso'?body.read:[]}};
 async function login(res,u){const t=crypto.randomBytes(32).toString('hex');await db.query("INSERT INTO sl_sessions VALUES($1,$2,now()+interval '7 days')",[hash(t),u.id]);res.cookie('sl_session',t,{httpOnly:true,sameSite:'lax',secure:process.env.NODE_ENV==='production',maxAge:604800000});const {password,...safe}=u;res.json({user:safe,state:await state(safe)})}
 app.get('/api/session',wrap(async(req,res)=>res.json({user:req.user,state:await state(req.user)})));
 app.get('/api/state',wrap(async(req,res)=>res.json(await state(requireUser(req)))));
@@ -40,6 +44,9 @@ app.post('/api/forgot',wrap(async(req,res)=>{const email=String(req.body.email||
 app.post('/api/reset',wrap(async(req,res)=>{const email=String(req.body.email||'').trim().toLowerCase(),pw=req.body.password;if(typeof pw!=='string'||pw.length<8||pw.length>128)throw fail('Password must have 8–128 characters.');const code=otpHash(email,String(req.body.code||''));const c=await db.connect();try{await c.query('BEGIN');const r=(await c.query('UPDATE sl_reset SET attempts=attempts+1 WHERE email=$1 AND expires>now() AND attempts<5 RETURNING code',[email])).rows[0];if(!r||r.code!==code){await c.query('COMMIT');return res.status(400).json({error:'Invalid or expired code.'})}await c.query('DELETE FROM sl_reset WHERE email=$1',[email]);await c.query('UPDATE sl_users SET password=$1 WHERE email=$2',[password(pw),email]);await c.query('DELETE FROM sl_sessions WHERE uid IN (SELECT id FROM sl_users WHERE email=$1)',[email]);await c.query('COMMIT');res.json({ok:true})}catch(e){await c.query('ROLLBACK');throw e}finally{c.release()}}));
 // Public homepage list: only name, type and times. No ID, destination or reason, and emergencies show as ordinary leave.
 app.get('/api/on-leave',wrap(async(req,res)=>{const now=new Date(),current=(await db.query('SELECT body FROM sl_state WHERE id=1')).rows[0].body.requests.filter(r=>r.status==='Approved'&&parseDate(r.start)<=now&&parseDate(r.end)>=now);const items=await Promise.all(current.map(async r=>({name:(await db.query('SELECT name FROM sl_users WHERE id=$1',[r.person])).rows[0]?.name||'Student',type:r.type==='Outing'?'Outing':'Leave',start:r.start,end:r.end})));res.json({items})}));
+// Profile photos live in their own table so they are not reloaded with the app state.
+app.post('/api/avatar',wrap(async(req,res)=>{const u=requireUser(req),image=req.body.image;if(image===null)await db.query('DELETE FROM sl_avatars WHERE uid=$1',[u.id]);else{if(typeof image!=='string'||!image.startsWith('data:image/jpeg;base64,')||!validFile({name:'photo.jpg',url:image},200000))throw fail('Choose a valid photo.');await db.query('INSERT INTO sl_avatars(uid,image) VALUES($1,$2) ON CONFLICT(uid) DO UPDATE SET image=excluded.image,updated=now()',[u.id,image])}res.json(await state(u))}));
+app.get('/api/avatar/:id',wrap(async(req,res)=>{const u=requireUser(req);if(u.role!=='sso'&&req.params.id!==u.id)throw fail('Forbidden',403);const row=(await db.query('SELECT image FROM sl_avatars WHERE uid=$1',[req.params.id])).rows[0];if(!row)throw fail('No photo',404);res.set('Cache-Control','private, max-age=86400').type('image/jpeg').send(Buffer.from(row.image.split(',')[1],'base64'))}));
 app.get('/api/health',wrap(async(req,res)=>{await db.query('SELECT 1');res.json({database:'connected'})}));
 app.use(express.static(fileURLToPath(new URL('../frontend/dist/',import.meta.url))));app.use((e,req,res,next)=>{console.error(e.message);res.status(e.status|| (e.code==='23505'?409:500)).json({error:e.status?e.message:e.code==='23505'?'Account already exists':'Server error'})});
 app.listen(process.env.PORT||4000,'0.0.0.0',()=>console.log(`Smart Leave listening at http://localhost:${process.env.PORT||4000}`)); 

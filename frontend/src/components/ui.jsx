@@ -8,7 +8,8 @@ export const overdue=r=>active(r)&&parseDate(r.end)<new Date();
 export const statuses=['Pending','Approved','Correction requested','Rejected','Returned'];
 export const Link=({to,children,style='plain'})=><a className={'button '+style} href={'#'+to}>{children}</a>;
 export const Brand=({to='home'})=><a className="brand" href={'#'+to}><span className="mark"><Icon name="brand"/></span><span>Smart Leave<small>Leave &amp; Outing System</small></span></a>;
-export const Avatar=({name=''})=><span className="avatar" aria-hidden="true">{name.split(/\s+/).slice(0,2).map(x=>x[0]).join('')}</span>;
+// person.photo is a version number from the server, or the image itself in demo mode.
+export const Avatar=({name='',person,large})=>{const photo=person?.photo,cls='avatar'+(large?' large':'');return photo?<img className={cls} alt="" src={String(photo).startsWith('data:')?photo:'/api/avatar/'+encodeURIComponent(person.id)+'?v='+photo}/>:<span className={cls} aria-hidden="true">{name.split(/\s+/).slice(0,2).map(x=>x[0]).join('')}</span>};
 export const Badge=({children})=><span className={'badge '+String(children).toLowerCase().split(' ')[0]}>{children}</span>;
 export const Heading=({title,description,children})=><header className="heading row between"><div><h1>{title}</h1><p className="muted">{description}</p></div>{children}</header>;
 export function Field({label,name,value='',type='text',required=true,...rest}){return <label>{label}<input name={name} type={type} defaultValue={value??''} required={required} {...rest}/></label>}

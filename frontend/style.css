@@ -80,6 +80,8 @@ td .button{text-decoration:none}
 .notice{border-radius:8px;padding:.8rem;background:#e1f5f0;color:#0f665e;overflow-wrap:anywhere}
 .notice.warning{background:#fff1db;color:#754507}
 .avatar{width:40px;height:40px;border-radius:50%;background:#e1f5f0;color:#0f665e;display:grid;place-items:center;font-weight:800;flex:none}
+img.avatar{object-fit:cover}
+.card .avatar.large{width:96px;height:96px;font-size:1.8rem}
 .filters input,.filters select{width:auto;max-width:100%}
 .detail{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:.75rem;margin:.8rem 0}
 .detail div{background:#edf3fa;padding:.65rem;border-radius:7px;overflow-wrap:anywhere}
