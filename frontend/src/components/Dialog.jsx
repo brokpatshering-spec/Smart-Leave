@@ -1,0 +1,2 @@
+import React,{useEffect,useRef} from "react";
+export function Dialog({dialog,close}){const ref=useRef(null);useEffect(()=>{const el=ref.current;if(dialog&&!el.open)el.showModal();if(!dialog&&el.open)el.close()},[dialog]);return <dialog id="modal" ref={ref} aria-labelledby="dialog-title" onCancel={e=>{e.preventDefault();close()}}><div className="stack">{dialog&&<><h2 id="dialog-title">{dialog.title}</h2>{dialog.body}<div><button className="plain" onClick={close}>Close</button></div></>}</div></dialog>}

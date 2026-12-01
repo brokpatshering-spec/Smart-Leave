@@ -1,0 +1,17 @@
+{
+  "name": "smart-leave",
+  "private": true,
+  "workspaces": [
+    "frontend",
+    "backend"
+  ],
+  "engines": {
+    "node": ">=22 <25"
+  },
+  "scripts": {
+    "dev": "npm run dev -w frontend",
+    "build": "npm run build -w frontend",
+    "start": "npm start -w backend",
+    "check": "npm run check -w frontend && npm run check -w backend"
+  }
+}

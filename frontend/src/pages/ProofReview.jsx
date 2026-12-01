@@ -1,0 +1,2 @@
+import React from "react";import {Heading,Table,Link,Badge} from "../components/ui.jsx";
+export function ProofReview({data}){return <><Heading title="Emergency Proof" description="Review documents submitted after emergency leave."/><section className="card"><Table headers={["Request","Student","Proof status"]} rows={data.requests.filter(r=>r.type==="Emergency"&&r.proof).map(r=>[<Link to={"request/"+r.id}>{r.id}</Link>,data.people.find(p=>p.id===r.person)?.name,<Badge>{r.proof.status}</Badge>])}/></section></>}
