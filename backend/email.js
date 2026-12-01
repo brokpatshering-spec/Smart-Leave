@@ -21,4 +21,14 @@ export async function sendEmail(email,subject,text){
  try {return await (relayConfigured()?relay(email,subject,text):mailer().sendMail({from:sender(),to:{name:'',address:email},subject,text}));}
  catch(e){console.warn('Email delivery failed',relayConfigured()?e.message:(e.code||'')+' '+(e.responseCode||''));throw Object.assign(new Error('Email delivery failed. Try again or contact SSO.'),{status:503});}
 }
-export const sendCode=(email,subject,code)=>sendEmail(email,subject,`Your Smart Leave code is ${code}. It expires in 10 minutes. Do not share this code.`);
+export const sendCode=(email,subject,code)=>sendEmail(email,subject,`Hello,
+
+You are receiving this email because this address was entered on Smart Leave, the GCIT leave and outing system.
+
+Your verification code is: ${code}
+
+It expires in 10 minutes. Do not share this code with anyone.
+
+If you did not request it, you can ignore this email.
+
+Smart Leave`);
